@@ -56,16 +56,13 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p release
-
           find . -type f -name "*.apk" \
             -not -path "./release/*" \
             -exec cp {} release/ \;
-
           if [ -z "$(find release -name '*.apk' -print -quit)" ]; then
             echo "ERROR: No APK generated!"
             exit 1
           fi
-
           echo "Generated APK files:"
           ls -lh release/
 
