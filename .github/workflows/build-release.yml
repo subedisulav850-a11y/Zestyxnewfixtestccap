@@ -4,11 +4,13 @@ on:
 push:
 tags:
 - "v*"
+
 workflow_dispatch:
 inputs:
 tag:
 description: "Release tag (e.g. v1.0.0)"
 required: false
+type: string
 default: ""
 
 permissions:
@@ -16,6 +18,7 @@ contents: write
 
 jobs:
 build:
+name: Build Android APK
 runs-on: ubuntu-latest
 
 steps:
@@ -28,64 +31,90 @@ steps:
       distribution: temurin
       java-version: "17"
 
-  - name: Setup Gradle
+  - name: Set up Gradle
     uses: gradle/actions/setup-gradle@v4
     with:
       gradle-version: "8.9"
 
-  - name: Build release APK
+  - name: Check project files
+    run: |
+      echo "Repository structure:"
+      ls -la
+      echo "Searching for Gradle build files:"
+      find . -maxdepth 4 \( -name "build.gradle" -o -name "build.gradle.kts" -o -name "settings.gradle" -o -name "settings.gradle.kts" \) -print
+
+  - name: Build Release APK
     run: |
       if [ -f "./gradlew" ]; then
-        echo "Using Gradle wrapper"
+        echo "Using Gradle Wrapper"
         chmod +x ./gradlew
         ./gradlew assembleRelease --no-daemon --stacktrace
+      elif [ -f "./gradlew.bat" ]; then
+        echo "Windows wrapper found, using installed Gradle"
+        gradle assembleRelease --no-daemon --stacktrace
       else
         echo "Gradle wrapper not found. Using installed Gradle."
         gradle assembleRelease --no-daemon --stacktrace
       fi
 
-  - name: Locate APK
+  - name: Collect APK
     run: |
       mkdir -p release
-      find . -type f -path "*/build/outputs/apk/*" -name "*.apk" -exec cp {} release/ \;
 
-      if [ -z "$(ls -A release)" ]; then
+      find . -type f -name "*.apk" \
+        -not -path "./release/*" \
+        -exec cp {} release/ \;
+
+      if [ -z "$(find release -name '*.apk' -print -quit)" ]; then
         echo "ERROR: No APK generated!"
         exit 1
       fi
 
+      echo "Generated APK files:"
       ls -lh release/
 
-  - name: Upload artifact
+  - name: Upload APK Artifact
     uses: actions/upload-artifact@v4
     with:
       name: ZestyCaptureProxy-release
       path: release/*.apk
       if-no-files-found: error
+      retention-days: 30
 
 release:
+name: Publish GitHub Release
 needs: build
 runs-on: ubuntu-latest
+
 if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
 
 steps:
-  - name: Download APK
+  - name: Download APK Artifact
     uses: actions/download-artifact@v4
     with:
       name: ZestyCaptureProxy-release
       path: release
 
-  - name: GitHub Release
+  - name: Publish Release
     uses: softprops/action-gh-release@v2
     with:
       tag_name: ${{ github.event.inputs.tag || github.ref_name }}
       name: Zesty Capture Proxy ${{ github.event.inputs.tag || github.ref_name }}
+      generate_release_notes: true
       body: |
-        ## Zesty Capture Proxy (`com.zesty.capture`)
+        ## Zesty Capture Proxy
+
+        Package: `com.zesty.capture`
 
         Root HTTP/HTTPS capture for a selected app.
-        Sideload the APK, grant superuser,
-        install the CA (Settings tab), pick an app, start capture.
+
+        ### Installation
+        1. Download the APK.
+        2. Install it on your Android device.
+        3. Grant superuser permission.
+        4. Install the CA certificate from Settings.
+        5. Select an app and start capture.
       files: release/*.apk
+      fail_on_unmatched_files: true
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
